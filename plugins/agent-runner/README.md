@@ -27,7 +27,7 @@ Flags for start:
 - `--dir a,b`: extra folders the agent may use.
 - `--done-cmd "<cmd>"`: a hard check that must pass before a `DONE` counts.
 - `--preflight "<cmd>"`: skip runs while this fails, for example `gh auth status`.
-- `--allow "<tools>"`: tool allowlist.
+- `--allow "<tools>"`: tools that need no safety check (default: read-only ones).
 - `--no-slack`: no Slack thread for this agent.
 - `--name <n>`: agent name.
 
@@ -63,8 +63,9 @@ The runner posts through short Haiku calls limited to one Slack tool and, by a h
 
 ## Safety
 
-- **Permissions:** runs use `acceptEdits` with a tool allowlist and a deny list (`rm -rf`, `git push`, `reset --hard`, `clean`, `sudo`).
-- **Not a sandbox:** the default allowlist includes `python3`, `go`, `make` and `WebFetch`, so an agent can run any code, reach the network and get around the deny list. Use `--allow` to narrow it, and only give it goals and files you'd trust it with.
+- **Permissions:** runs use auto mode, where a safety check reviews risky actions, plus a deny list (`rm -rf`, `git push`, `reset --hard`, `clean`, `sudo`).
+- **Blocked actions:** the agent carries on without them and names what it needs under `needs you`; `run.log` lists them too. Do the step yourself, or open the agent's workspace in Claude Code and ask for it there.
+- **Not a sandbox:** the check is a model's judgement and can miss things. Tools passed with `--allow` can skip it.
 - **Timeouts:** a run over its time limit is killed. Processes it started keep running; the next run sees them and decides which to stop. They are stopped when the agent finishes or you stop it.
 - **Commits:** junk, `.env` files and files over 5 MB are never committed, including tracked files that grow past it.
 - **Budget overshoot:** the budget is checked before each run, so one run can go past it.

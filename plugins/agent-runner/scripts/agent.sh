@@ -16,7 +16,8 @@ SLACK_USER=""
 DEFAULT_SLACK_CHANNEL="$SLACK_CHANNEL"
 
 DEFAULT_CRON="0 */2 * * *"
-DEFAULT_ALLOW="Read,Edit,Write,Glob,Grep,WebSearch,WebFetch,Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(ls:*),Bash(mkdir:*),Bash(python3:*),Bash(go:*),Bash(make:*),Bash(jq:*)"
+# only harmless reads skip auto mode's safety check; everything else is judged per action
+DEFAULT_ALLOW="Read,Glob,Grep,WebSearch,Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(ls:*),Bash(jq:*)"
 DEFAULT_DENY="Bash(rm -rf:*),Bash(git push:*),Bash(git reset --hard:*),Bash(git clean:*),Bash(git checkout -- .:*),Bash(sudo:*)"
 CFG_VARS="NAME WT REPO BRANCH PLIST CLAUDE_BIN BUDGET MAX_RUNS MAX_TURNS TIMEOUT_S DONE_CMD PREFLIGHT ALLOW DENY CRON EVERY_S ADD_DIRS SLACK_CHANNEL THREAD_TS"
 SLACK_SEND="mcp__claude_ai_Slack__slack_send_message"
@@ -462,6 +463,10 @@ no memory; the files in this folder are your memory.
    STATUS: DONE: <evidence the goal is fully met>
    STATUS: BLOCKED: <what you need from the human>
 
+If an action is refused, don't work around the refusal. Carry on with what doesn't need it. If the
+goal does need it, put the exact command and why in the "needs you" line, and use STATUS: BLOCKED
+only when nothing else is left to do.
+
 Rules: work only in this folder and any extra folders you were given. Never push,
 deploy, post or message anyone. The one exception is the shared board, if this session was
 told about it at the start: you may post there by the rules you were given. The runner commits your changes and reports to the human.
@@ -767,7 +772,7 @@ Stop the others, one at a time, with: bash $ROOT/bin/agent.sh kill-leftover $NAM
 		slack_enabled && board=1
 		# a file, not a pipe: a process that outlives the run would hold a pipe open
 		(cd "$WT" && AGENT_RUNNER_NAME="$NAME" AGENT_RUNNER_BOARD="$board" procs run "$TIMEOUT_S" "$CLAUDE_BIN" -p "$prompt" \
-			--output-format json --max-turns "$MAX_TURNS" --permission-mode acceptEdits \
+			--output-format json --max-turns "$MAX_TURNS" --permission-mode auto \
 			--allowedTools "$allow" --disallowedTools "$DENY" ${extra[@]+"${extra[@]}"} >"$DIR/last.out" 2>>"$DIR/err.log" </dev/null)
 		rc=$?
 		out="$(cat "$DIR/last.out" 2>/dev/null)"
@@ -781,8 +786,9 @@ $left"
 	printf '%s\n' "$out" >"$DIR/last.json"
 
 	local denied cost
-	denied="$(printf '%s' "$out" | jq -r '[.permission_denials[]?.tool_name] | unique | join(",")' 2>/dev/null)"
-	[ -n "$denied" ] && log "permission denied for: $denied (widen --allow)"
+	denied="$(printf '%s' "$out" | jq -r '.permission_denials[]? | "  " + .tool_name + ": " + ((.tool_input.command // (.tool_input | tostring)) | gsub("\\s+"; " ") | .[0:300])' 2>/dev/null)"
+	[ -n "$denied" ] && log "blocked actions:
+$denied"
 	cost="$(printf '%s' "$out" | jq -r '.total_cost_usd // empty' 2>/dev/null)"
 	if ! is_num "$cost"; then
 		cost=1.00

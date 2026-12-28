@@ -47,7 +47,7 @@ Each agent then gets its own thread in that channel:
 - **Steering:** reply in the thread and the next run reads your message first.
 - **Stopping:** reply `stop` to stop the agent.
 
-The runner posts through short Haiku calls limited to one Slack tool, and their cost counts toward the budget. The working agent has no Slack access.
+The runner posts through short Haiku calls limited to one Slack tool, and their cost counts toward the budget. The working agent has no Slack access of its own; with [agent-board](../agent-board) installed it can also post on the board.
 
 ## Where things live
 

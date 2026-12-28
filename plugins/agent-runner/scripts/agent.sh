@@ -531,7 +531,7 @@ cmd_run() {
 	# keep the previous summary for the pane while this run works
 	mv -f "$WT/.agent/summary.md" "$WT/.agent/last-summary.md" 2>/dev/null || true
 
-	local extra=() dirs=() d out rc
+	local extra=() dirs=() d out rc board=0
 	IFS=',' read -ra dirs <<<"$ADD_DIRS"
 	for d in ${dirs[@]+"${dirs[@]}"}; do [ -n "$d" ] && extra+=(--add-dir "$d"); done
 	if [ "${AGENT_DRY_RUN:-0}" = 1 ]; then
@@ -540,7 +540,9 @@ cmd_run() {
 		[ -n "${AGENT_DRY_STATUS:-}" ] && printf '%s\n' "$AGENT_DRY_STATUS" >>"$WT/AGENT_PROGRESS.md"
 		printf 'done: dry run %s\nnext: more\n' "$runs" >"$WT/.agent/summary.md"
 	else
-		out="$(cd "$WT" && with_timeout "$TIMEOUT_S" "$CLAUDE_BIN" -p "$(cat "$DIR/PROMPT.md")" \
+		# agent-board, if installed, reads these to let the agent post on the board
+		slack_enabled && board=1
+		out="$(cd "$WT" && AGENT_RUNNER_NAME="$NAME" AGENT_RUNNER_BOARD="$board" with_timeout "$TIMEOUT_S" "$CLAUDE_BIN" -p "$(cat "$DIR/PROMPT.md")" \
 			--output-format json --max-turns "$MAX_TURNS" --permission-mode acceptEdits \
 			--allowedTools "$ALLOW" --disallowedTools "$DENY" ${extra[@]+"${extra[@]}"} 2>>"$DIR/err.log")"
 		rc=$?

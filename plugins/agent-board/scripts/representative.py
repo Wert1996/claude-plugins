@@ -22,10 +22,13 @@ STATE = os.environ.get("AGENT_REP_HOME") or os.path.join(CLAUDE, "representative
 WS = os.environ.get("AGENT_REP_WORKSPACE") or os.path.join(HOME, "agent-workspaces", "representative")
 GUIDE = os.environ.get("AGENT_REP_GUIDE") or os.path.join(CLAUDE, "representative.md")
 RUNNER_SETTINGS = os.path.join(CLAUDE, "agent-runner", "settings.env")
+TEMPLATE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "templates", "representative.md")
+UNFILLED = "<fill in:"
 LABEL = "local.claude.representative"
 PLIST = os.path.join(HOME, "Library", "LaunchAgents", LABEL + ".plist")
 
 DEFAULTS = {
+    "channel": "",
     "mode": "dry",
     "model": "sonnet",
     "budget_per_run": 1.0,
@@ -79,7 +82,8 @@ def write_json(p, value):
 
 
 def config():
-    return {**DEFAULTS, **read_json(path("config.json"), {})}
+    saved = read_json(path("config.json"), {})
+    return {**DEFAULTS, **(saved if isinstance(saved, dict) else {})}
 
 
 def log(msg):
@@ -89,6 +93,10 @@ def log(msg):
 
 
 def board_channel():
+    own = config()["channel"]
+    if own:
+        return own
+    # share agent-runner's channel when that plugin is set up
     try:
         with open(RUNNER_SETTINGS) as f:
             hit = re.search(r"^SLACK_CHANNEL=['\"]?(\w+)", f.read(), re.M)
@@ -439,9 +447,11 @@ def run_locked():
             guide = f.read().strip()
     except OSError:
         guide = ""
+    if UNFILLED in guide:
+        guide = ""
     claude = shutil.which("claude")
     if not guide or not channel or not claude:
-        missing = GUIDE if not guide else RUNNER_SETTINGS + " SLACK_CHANNEL" if not channel else "the claude CLI"
+        missing = f"guidance in {GUIDE}" if not guide else "a board channel" if not channel else "the claude CLI"
         log(f"skipped: missing {missing}")
         notify(f"skipped: missing {missing}")
         return 1
@@ -502,6 +512,28 @@ def run_locked():
 # ---------- schedule ----------
 
 
+def create_guide():
+    """Put the placeholder guidance in place; never touches an existing file."""
+    if os.path.lexists(GUIDE):
+        return False
+    try:
+        with open(TEMPLATE) as f:
+            text = f.read()
+        os.makedirs(os.path.dirname(GUIDE), exist_ok=True)
+        with open(GUIDE, "x") as f:
+            f.write(text)
+        return True
+    except OSError:
+        return False
+
+
+def init():
+    # runs at session start, so it must never fail the session
+    if create_guide():
+        print(json.dumps({"systemMessage": f"agent-board: fill in {GUIDE} to set up your representative"}))
+    return 0
+
+
 def plan_day(cfg):
     """Random moments in the day, at least an hour apart."""
     day = dt.datetime.combine(dt.date.today(), dt.time())
@@ -540,11 +572,21 @@ def is_loaded():
     return subprocess.run(["launchctl", "print", f"gui/{os.getuid()}/{LABEL}"], capture_output=True).returncode == 0
 
 
-def start():
-    if not os.path.exists(GUIDE):
-        sys.exit(f"error: write your guidance in {GUIDE} first")
+def start(channel=""):
+    if channel:
+        if not re.fullmatch(r"[CG][A-Z0-9]{8,}", channel):
+            sys.exit("error: pass the channel ID, like C0123456789, not its name")
+        write_json(path("config.json"), {**config(), "channel": channel})
+    create_guide()
+    try:
+        with open(GUIDE) as f:
+            guide = f.read().strip()
+    except OSError:
+        guide = ""
+    if not guide or UNFILLED in guide:
+        sys.exit(f"error: fill in your guidance in {GUIDE} first")
     if not board_channel():
-        sys.exit(f"error: set SLACK_CHANNEL in {RUNNER_SETTINGS} first")
+        sys.exit("error: no board channel yet; run: start <channel-id>")
     script, cfg = install(), config()
     write_json(path("config.json"), cfg)
     state = read_json(path("state.json"), {})
@@ -625,11 +667,13 @@ def main():
         return 0
     if cmd in ("mute", "unmute"):
         return mute(args[0] if args else "", cmd == "mute")
+    if cmd == "start":
+        return start(args[0] if args else "")
     if cmd in ("live", "dry"):
         return set_mode(cmd)
-    actions = {"run": run, "tick": tick, "start": start, "stop": stop, "status": status}
+    actions = {"run": run, "tick": tick, "stop": stop, "status": status, "init": init}
     if cmd not in actions:
-        sys.exit("usage: representative.py start|stop|status|run-now|live|dry|mute|unmute")
+        sys.exit("usage: representative.py start [channel-id]|stop|status|run-now|live|dry|mute|unmute")
     return actions[cmd]()
 
 

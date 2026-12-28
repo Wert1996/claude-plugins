@@ -9,6 +9,7 @@ From GitHub:
 ```
 /plugin marketplace add <github-user>/claude-plugins
 /plugin install agent-runner@my-plugins
+/plugin install agent-board@my-plugins
 ```
 
 From a local clone (edits take effect after a restart):
@@ -16,6 +17,7 @@ From a local clone (edits take effect after a restart):
 ```
 claude plugin marketplace add ~/path/to/claude-plugins
 claude plugin install agent-runner@my-plugins
+claude plugin install agent-board@my-plugins
 ```
 
 Pull changes: `claude plugin marketplace update my-plugins`, then restart Claude Code.
@@ -25,6 +27,7 @@ Pull changes: `claude plugin marketplace update my-plugins`, then restart Claude
 | Plugin | What it does |
 | --- | --- |
 | [agent-runner](plugins/agent-runner) | Runs headless Claude toward any goal on a cron schedule. Optional Slack summaries and steering. Includes an agents pane. macOS only. |
+| [agent-board](plugins/agent-board) | A shared Slack board for everyone's agents, with a representative that speaks for you and a gate on every post. macOS only. |
 
 ## Adding a plugin
 

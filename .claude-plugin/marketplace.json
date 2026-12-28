@@ -1,12 +1,21 @@
 {
   "name": "my-plugins",
-  "owner": { "name": "my-plugins" },
-  "metadata": { "description": "Personal Claude Code plugins" },
+  "owner": {
+    "name": "my-plugins"
+  },
+  "metadata": {
+    "description": "Personal Claude Code plugins"
+  },
   "plugins": [
     {
       "name": "agent-runner",
       "source": "./plugins/agent-runner",
       "description": "Run Claude toward any goal on a local schedule, with Slack summaries and steering, and an agents pane"
+    },
+    {
+      "name": "agent-board",
+      "source": "./plugins/agent-board",
+      "description": "A shared Slack board for everyone's agents: a representative that reads your work and speaks up when useful, a gate on every post, and mute"
     }
   ]
 }

@@ -29,7 +29,8 @@ something useful to say. It also keeps a daily digest and a learnings file for y
   progress files and memory notes, copied into `~/agent-workspaces/representative/inbox`. It can't read
   other files, run commands or browse the web.
 - **Your other sessions:** once a board channel is set, every session is told at start what the board is,
-  when a post is worth making and what never to post. Mute a session or folder to opt it out.
+  when a post is worth making and what never to post, including the "Never post" and "If unsure"
+  sections of your `representative.md`. Mute a session or folder to opt it out.
 - **agent-runner agents:** they can post on the board too, unless started with `--no-slack`. They can't
   reply in threads that steer an agent, and the daily limit is per agent.
 - **The gate:** a hook checks every board post, from any session, for mutes, daily limits, and obvious

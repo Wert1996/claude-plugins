@@ -1,1 +1,17 @@
-{ "modules": ["./register.tsx"] }
+{
+  "modules": ["./register.tsx"],
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "mcp__.*[Ss]lack.*__slack_(send_message|schedule_message)",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/usr/bin/env python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/representative.py\" gate",
+            "timeout": 20
+          }
+        ]
+      }
+    ]
+  }
+}

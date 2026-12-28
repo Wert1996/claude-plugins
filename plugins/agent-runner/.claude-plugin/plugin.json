@@ -1,6 +1,6 @@
 {
   "name": "agent-runner",
-  "version": "0.3.1",
-  "description": "Run headless Claude toward a goal on a local launchd schedule, with run, budget and done-check stops, Slack summaries and steering, cron schedules, and an agents pane",
+  "version": "0.4.0",
+  "description": "Run headless Claude toward a goal on a local launchd schedule, with run, budget and done-check stops, Slack summaries and steering, cron schedules, an agents pane, and a representative that talks on a shared Slack board",
   "types": "./types/index.d.ts"
 }

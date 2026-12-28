@@ -207,7 +207,7 @@ slack_enabled() { [ -n "${SLACK_CHANNEL:-}" ] && [ "${AGENT_NO_SLACK:-0}" != 1 ]
 # headless haiku limited to one Slack tool; its cost counts toward the budget
 slack_claude() {
 	local out cost
-	out="$(cd "$DIR" && with_timeout 180 "$CLAUDE_BIN" -p "$1" --model haiku --output-format json \
+	out="$(cd "$DIR" && AGENT_RUNNER_POST=1 with_timeout 180 "$CLAUDE_BIN" -p "$1" --model haiku --output-format json \
 		--max-turns 4 --allowedTools "$2" 2>>"$DIR/err.log")" || {
 		log "slack call failed"
 		return 1

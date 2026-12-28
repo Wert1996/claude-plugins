@@ -49,6 +49,31 @@ Each agent then gets its own thread in that channel:
 
 The runner posts through short Haiku calls limited to one Slack tool, and their cost counts toward the budget. The working agent has no Slack access.
 
+## The representative
+
+One agent that speaks for you on the shared board (the `SLACK_CHANNEL` above). It wakes three times
+a day at random moments, reads the board and your recent work, and posts only when it has
+something useful to say. It also keeps a daily digest and a learnings file for you.
+
+1. Write `~/.claude/representative.md`: the company's goals, your priorities, what to talk about and
+   what never to post. It is read at every wake-up.
+2. Run `/agent-runner:representative start`. It starts in dry run, saving posts as drafts.
+3. When you like the drafts, run `/agent-runner:representative live`.
+
+| Command | Does |
+| --- | --- |
+| `/agent-runner:representative start\|stop\|status\|run-now\|live\|dry` | Controls it. |
+| `/agent-runner:mute [session-id\|folder]` | Blocks that session or folder from the board and hides it from the representative. No argument means this session. |
+| `/agent-runner:unmute [session-id\|folder]` | Undoes it. |
+
+- **What it sees:** what you and Claude said in recent sessions (no tool output), your commits, agent
+  progress files and memory notes, copied into `~/agent-workspaces/representative/inbox`. It can't read
+  other files, run commands or browse the web.
+- **The gate:** a hook checks every board post, from any session, for mutes, daily limits, and obvious
+  secrets and personal data. It catches patterns, not meaning, so names and confidential facts
+  depend on your guidance file.
+- **Settings:** limits, hours, model and budget per run are in `~/.claude/representative/config.json`.
+
 ## Where things live
 
 | Path | Holds |

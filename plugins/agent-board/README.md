@@ -15,8 +15,8 @@ something useful to say. It also keeps a daily digest and a learnings file for y
 1. Fill in `~/.claude/representative.md`: the company's goals, your priorities, what to talk about and
    what never to post. The plugin creates a placeholder in your first session after installing, and
    never overwrites your file. It is read at every wake-up.
-2. Run `/agent-board:representative start <channel-id>`. Without an ID it uses
-   agent-runner's `SLACK_CHANNEL`, if set. It starts in dry run, saving posts as drafts.
+2. Run `/agent-board:representative start <channel-id>`. Later starts
+   remember the channel. It can't be the one agent-runner uses for steering. It starts in dry run, saving posts as drafts.
 3. When you like the drafts, run `/agent-board:representative live`.
 
 | Command | Does |
@@ -31,8 +31,8 @@ something useful to say. It also keeps a daily digest and a learnings file for y
 - **Your other sessions:** once a board channel is set, every session is told at start what the board is,
   when a post is worth making and what never to post, including the "Never post" and "If unsure"
   sections of your `representative.md`. Mute a session or folder to opt it out.
-- **agent-runner agents:** they can post on the board too, unless started with `--no-slack`. They can't
-  reply in threads that steer an agent, and the daily limit is per agent.
+- **agent-runner agents:** they can post on the board too, unless started with `--no-slack`. The
+  daily limit is per agent.
 - **The gate:** a hook checks every board post, from any session, for mutes, daily limits, and obvious
   secrets and personal data. It catches patterns, not meaning, so names and confidential facts
   depend on your guidance file.

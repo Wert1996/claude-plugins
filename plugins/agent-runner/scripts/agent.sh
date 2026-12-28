@@ -10,6 +10,7 @@ NAME=""
 DIR=""
 
 SLACK_CHANNEL=""
+SLACK_USER=""
 # shellcheck disable=SC1091
 [ -f "$ROOT/settings.env" ] && . "$ROOT/settings.env"
 DEFAULT_SLACK_CHANNEL="$SLACK_CHANNEL"
@@ -62,6 +63,119 @@ with_timeout() {
 	local s=$1
 	shift
 	perl -e 'alarm shift; exec @ARGV or die "exec failed: $!\n"' "$s" "$@"
+}
+
+# process helper. run: the command in its own group, hard-killed at the limit, descendants recorded.
+# left: what is still alive of those. kill: one process and its children.
+read -r -d '' PROCS <<'EOF' || true
+use strict; use warnings; use POSIX ":sys_wait_h"; use Time::Local;
+$ENV{LC_ALL} = "C";
+my ($mode, $dir, @a) = @ARGV;
+sub table {
+  my %t;
+  open(my $p, "-|", "ps", "-axwwo", "pid=,ppid=,lstart=,command=") or return \%t;
+  while (<$p>) {
+    next unless /^\s*(\d+)\s+(\d+)\s+(\w+\s+\w+\s+\d+\s+[\d:]+\s+\d+)\s+(.*)$/;
+    my ($pid, $pp, $at, $cmd) = ($1, $2, $3, $4);
+    $at =~ s/\s+/ /g;
+    $t{$pid} = { pp => $pp, at => $at, cmd => $cmd };
+  }
+  return \%t;
+}
+sub tree {
+  my ($t, @todo) = @_;
+  my (%kids, %in);
+  push @{ $kids{ $t->{$_}{pp} } }, $_ for keys %$t;
+  while (defined(my $p = shift @todo)) { next if $in{$p}++; push @todo, @{ $kids{$p} || [] }; }
+  return keys %in;
+}
+sub epoch {
+  my %m; @m{qw(Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec)} = 0 .. 11;
+  my (undef, $mon, $d, $hms, $y) = split / /, shift;
+  my ($h, $mi, $s) = split /:/, $hms;
+  return timelocal($s, $mi, $h, $d, $m{$mon}, $y);
+}
+sub load_list {
+  my %l;
+  open(my $f, "<", shift) or return \%l;
+  while (<$f>) { chomp; my ($p, $at) = split /\t/; $l{$p} = $at if defined $at; }
+  return \%l;
+}
+sub save_list {
+  my ($file, $l, $t) = @_;
+  open(my $f, ">", "$file.tmp") or return;
+  print $f join("\t", $_, $l->{$_}, $t->{$_} ? $t->{$_}{cmd} : ""), "\n" for sort { $a <=> $b } keys %$l;
+  close $f and rename "$file.tmp", $file;
+}
+if ($mode eq "run") {
+  my $limit = shift @a;
+  my $pid = fork // die "fork: $!\n";
+  if (!$pid) { setpgrp(0, 0); exec @a or do { print STDERR "exec failed: $!\n"; POSIX::_exit(127) } }
+  my ($end, $next, $stop, %seen) = (time + $limit, 0, 0);
+  $SIG{$_} = sub { $stop = 143 } for qw(TERM INT HUP);
+  my $first = table();
+  save_list("$dir/claude.pid", { $pid => $first->{$pid}{at} }, $first) if $first->{$pid};
+  while (1) {
+    my $got = waitpid($pid, WNOHANG);
+    if ($got == $pid || $got < 0) { $stop ||= $got < 0 ? 1 : $? & 127 ? 128 + ($? & 127) : $? >> 8; last }
+    if (time >= $next) {
+      my $t = table();
+      $seen{$_} = $t->{$_}{at} for grep { $_ != $pid && $t->{$_} } tree($t, $pid);
+      save_list("$dir/seen", \%seen, $t);
+      $next = time + 3;
+    }
+    $stop = 124 if !$stop && time >= $end;
+    if ($stop) { kill "KILL", $pid; waitpid($pid, 0); last }
+    select(undef, undef, undef, 0.3);
+  }
+  unlink "$dir/claude.pid";
+  exit $stop;
+}
+if ($mode eq "left") {
+  my ($name, $wt, $since) = @a;
+  my $t = table();
+  my %c = (%{ load_list("$dir/leftover") }, %{ load_list("$dir/seen") });
+  my @live = grep { $t->{$_} && $t->{$_}{at} eq $c{$_} } keys %c;
+  if ($since) {
+    # jobs sent to the background lose their parent, so also match the environment and the folder
+    if (open(my $p, "-|", "ps", "-axwwEo", "pid=,command=")) {
+      while (<$p>) { push @live, $1 if /^\s*(\d+)\s.*\sAGENT_RUNNER_NAME=\Q$name\E(?:\s|$)/ }
+    }
+    if (open(my $p, "-|", "lsof -a -d cwd -u $< -Fpn 2>/dev/null")) {
+      my $pid = 0;
+      while (<$p>) {
+        chomp;
+        if (/^p(\d+)/) { $pid = $1; next }
+        next unless /^n(.*)/ && ($1 eq $wt || index($1, "$wt/") == 0) && $t->{$pid};
+        push @live, $pid if $t->{$pid}{pp} == 1 && epoch($t->{$pid}{at}) >= $since;
+      }
+    }
+  }
+  my (%skip, %l);
+  for (my $p = $$; $p && $p != 1 && $t->{$p}; $p = $t->{$p}{pp}) { $skip{$p} = 1 }
+  $l{$_} = $t->{$_}{at} for grep { $t->{$_} && !$skip{$_} } tree($t, @live);
+  save_list("$dir/leftover", \%l, $t);
+  unlink "$dir/seen";
+  printf "%s\tstarted %s\t%s\n", $_, $l{$_}, substr($t->{$_}{cmd}, 0, 200) for sort { $a <=> $b } keys %l;
+}
+if ($mode eq "kill") {
+  my ($file, @want) = @a;
+  my ($l, $t) = (load_list("$dir/$file"), table());
+  @want = keys %$l unless @want;
+  my @roots = grep { $l->{$_} && $t->{$_} && $t->{$_}{at} eq $l->{$_} } @want;
+  my %at = map { $_ => $t->{$_}{at} } grep { $_ != $$ && $t->{$_} } tree($t, @roots);
+  kill "TERM", keys %at;
+  for (1 .. 10) { last unless grep { kill 0, $_ } keys %at; select(undef, undef, undef, 0.5) }
+  $t = table();
+  for (grep { $t->{$_} && $t->{$_}{at} eq $at{$_} } keys %at) { kill "KILL", $_ }
+  printf "stopped %d process(es)\n", scalar keys %at;
+}
+EOF
+
+procs() {
+	local mode=$1
+	shift
+	perl -e "$PROCS" "$mode" "$DIR" "$@"
 }
 
 # one cron field -> space-separated values, or "x" for any
@@ -202,13 +316,45 @@ add_spend() {
 	awk -v s="$(get_spend)" -v c="$1" 'BEGIN{printf "%.4f", s+c}' >"$DIR/spend.tmp" && mv "$DIR/spend.tmp" "$DIR/spend"
 }
 
+# agent-board's channel, if that plugin is set up: status and steering must not live there
+board_channel() {
+	jq -r '.channel // empty' "${AGENT_REP_HOME:-$HOME/.claude/representative}/config.json" 2>/dev/null
+}
+
+deny_post() {
+	printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"%s"}}\n' "$1"
+}
+
+# PreToolUse hook on Slack sends: the runner posts only in its own thread, and nobody else posts where agents are steered
+cmd_gate() {
+	local raw target thread tool steer
+	raw="$(cat)"
+	target="$(printf '%s' "$raw" | jq -r '.tool_input.channel_id // empty' 2>/dev/null)"
+	if [ "${AGENT_RUNNER_POST:-0}" = 1 ]; then
+		thread="$(printf '%s' "$raw" | jq -r '.tool_input.thread_ts // empty' 2>/dev/null)"
+		tool="$(printf '%s' "$raw" | jq -r '.tool_name // empty' 2>/dev/null)"
+		[ -n "$target" ] && [ "$target" = "${AGENT_RUNNER_CHANNEL:-}" ] && [ "$thread" = "${AGENT_RUNNER_THREAD:-}" ] &&
+			[ "$tool" = "$SLACK_SEND" ] || deny_post "The runner may only post in its own agent thread."
+		return 0
+	fi
+	[ -n "$target" ] && [ "$target" != "$(board_channel)" ] || return 0
+	steer="$DEFAULT_SLACK_CHANNEL $(cat "$ROOT"/*/config.env 2>/dev/null | sed -n 's/^SLACK_CHANNEL=//p' | tr '\n' ' ')"
+	case " $steer " in
+	*" $target "*) deny_post "This channel steers running agents, so only the user may post there." ;;
+	esac
+	return 0
+}
+
 slack_enabled() { [ -n "${SLACK_CHANNEL:-}" ] && [ "${AGENT_NO_SLACK:-0}" != 1 ]; }
 
 # headless haiku limited to one Slack tool; its cost counts toward the budget
 slack_claude() {
-	local out cost
-	out="$(cd "$DIR" && AGENT_RUNNER_POST=1 with_timeout 180 "$CLAUDE_BIN" -p "$1" --model haiku --output-format json \
-		--max-turns 4 --allowedTools "$2" 2>>"$DIR/err.log")" || {
+	local out cost self hook
+	self="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
+	hook="$(jq -nc --arg c "bash $(printf '%q' "$self") gate" \
+		'{hooks:{PreToolUse:[{matcher:"mcp__.*[Ss]lack.*__slack_(send_message|schedule_message)",hooks:[{type:"command",command:$c,timeout:20}]}]}}')" || return 1
+	out="$(cd "$DIR" && AGENT_RUNNER_POST=1 AGENT_RUNNER_CHANNEL="$SLACK_CHANNEL" AGENT_RUNNER_THREAD="${THREAD_TS:-}" with_timeout 180 "$CLAUDE_BIN" -p "$1" --model haiku --output-format json \
+		--max-turns 4 --settings "$hook" --allowedTools "$2" 2>>"$DIR/err.log" </dev/null)" || {
 		log "slack call failed"
 		return 1
 	}
@@ -222,6 +368,7 @@ slack_claude() {
 slack_post() {
 	slack_enabled || return 0
 	local text="$1" where ts
+	text="${text//<\/msg>/}"
 	if [ "${AGENT_DRY_RUN:-0}" = 1 ]; then
 		printf '%s\n---\n' "$text" >>"$DIR/slack.dry"
 		ts="1700000000.000001"
@@ -249,14 +396,19 @@ $text
 slack_steer() {
 	slack_enabled && [ -n "${THREAD_TS:-}" ] || return 0
 	local res msgs last newest
+	# without a known owner anyone in the channel could steer
+	[ -n "$SLACK_USER" ] || {
+		log "SLACK_USER not set; steering skipped"
+		return 0
+	}
 	last="$(cat "$DIR/last_ts" 2>/dev/null || echo "$THREAD_TS")"
 	if [ "${AGENT_DRY_RUN:-0}" = 1 ]; then
 		res="$(cat "$DIR/slack.replies.json" 2>/dev/null || echo '[]')"
 	else
-		res="$(slack_claude "Call slack_read_thread for channel_id \"$SLACK_CHANNEL\" and the thread whose ts is \"$THREAD_TS\". Reply with only a JSON array, oldest first, of every reply except the parent message: [{\"ts\":\"...\",\"text\":\"...\"}]. Copy each text verbatim. No prose, no code fences." "$SLACK_READ")" || return 0
+		res="$(slack_claude "Call slack_read_thread for channel_id \"$SLACK_CHANNEL\" and the thread whose ts is \"$THREAD_TS\". Reply with only a JSON array, oldest first, of every reply except the parent message: [{\"ts\":\"...\",\"user\":\"<sender's user ID>\",\"text\":\"...\"}]. Copy each text verbatim. No prose, no code fences." "$SLACK_READ")" || return 0
 	fi
-	msgs="$(printf '%s' "$res" | sed -e '/^```/d' | jq -c --arg last "$last" \
-		'[.[] | select((.ts|tonumber) > ($last|tonumber)) | select((.text|startswith("🤖")) or (.text|startswith(":robot_face:")) | not)]' 2>/dev/null)" || {
+	msgs="$(printf '%s' "$res" | sed -e '/^```/d' | jq -c --arg last "$last" --arg user "$SLACK_USER" \
+		'[.[] | select(.user == $user) | select((.ts|tonumber) > ($last|tonumber)) | select((.text|startswith("🤖")) or (.text|startswith(":robot_face:")) | not)]' 2>/dev/null)" || {
 		log "could not parse slack thread; steering skipped"
 		return 0
 	}
@@ -289,7 +441,9 @@ You are one run of a long-running agent that wakes on a schedule. Each run start
 no memory; the files in this folder are your memory.
 
 1. Read AGENT_PROGRESS.md (your plan and log) and .agent/steer.md if it exists. Steering
-   comes from the human, newest last, and overrides earlier plans.
+   comes from the human, newest last, and overrides earlier plans. Copy anything that
+   should keep applying into a "Standing instructions" section at the top of
+   AGENT_PROGRESS.md and never compact that section away: old steering gets archived.
 2. Work freely toward the goal: plan, research, write code or docs, run experiments,
    whatever moves it forward most. Prefer finishing a coherent chunk over starting many.
 3. Verify what you can (tests, scripts, numbers). Never claim what you did not verify.
@@ -309,7 +463,8 @@ no memory; the files in this folder are your memory.
    STATUS: BLOCKED: <what you need from the human>
 
 Rules: work only in this folder and any extra folders you were given. Never push,
-deploy, post or message anyone. The runner commits your changes and reports to the human.
+deploy, post or message anyone. The one exception is the shared board, if this session was
+told about it at the start: you may post there by the rules you were given. The runner commits your changes and reports to the human.
 EOF
 	} >"$DIR/PROMPT.md"
 }
@@ -341,7 +496,18 @@ EOF
 	return 0
 }
 
-# untracked junk, secrets and large new files never reach the agent branch
+# only after a good run, so every message was read once; older prompts don't keep standing instructions
+trim_steer() {
+	local f="$WT/.agent/steer.md" max=200 n
+	[ -f "$f" ] && grep -q "Standing instructions" "$DIR/PROMPT.md" 2>/dev/null || return 0
+	n="$(wc -l <"$f" | tr -d ' ')"
+	[ "$n" -gt "$max" ] || return 0
+	# the live file changes only once the archive is written
+	head -n $((n - max / 2)) "$f" >>"$WT/.agent/steer-archive.md" &&
+		tail -n $((max / 2)) "$f" >"$f.tmp" && mv "$f.tmp" "$f" || log "could not trim steer.md"
+}
+
+# untracked junk, secrets and large files never reach the agent branch
 commit_run() {
 	local ignore="$DIR/ignore" max="${AGENT_MAX_FILE_BYTES:-5242880}" f size
 	write_ignore >"$ignore" || log "could not write ignore list"
@@ -354,9 +520,10 @@ commit_run() {
 		size="$(stat -f%z "$WT/$f" 2>/dev/null || echo 0)"
 		if [ "$size" -gt "$max" ]; then
 			git -C "$WT" reset -q -- "$f" 2>/dev/null
-			log "skipped large new file: $f ($size bytes)"
+			log "skipped large file: $f ($size bytes)"
+			notify_once "not committed, over the size limit: $f"
 		fi
-	done < <(git -C "$WT" diff --cached --name-only --diff-filter=A 2>/dev/null)
+	done < <(git -C "$WT" diff --cached --name-only --no-renames --diff-filter=AM 2>/dev/null)
 	git -C "$WT" diff --cached --quiet 2>/dev/null && return 0
 	git -C "$WT" commit -qm "agent($NAME): run $1" >>"$DIR/run.log" 2>&1 || log "commit failed"
 }
@@ -373,10 +540,26 @@ release_lock() {
 	rmdir "$DIR/lock" 2>/dev/null || true
 }
 
+stop_leftovers() {
+	[ -s "$DIR/leftover" ] || return 0
+	log "leftover processes: $(procs kill leftover)"
+	rm -f "$DIR/leftover"
+}
+
+# for the agent itself: stops one process an earlier run left behind
+cmd_kill_leftover() {
+	load_cfg "${1:-}"
+	[[ "${2:-}" =~ ^[0-9]+$ ]] || die "usage: kill-leftover <name> <pid>"
+	cut -f1 "$DIR/leftover" 2>/dev/null | grep -qx "$2" || die "pid $2 is not a leftover of '$NAME'"
+	procs kill leftover "$2"
+}
+
 # unload last: bootout sends SIGTERM to this script
 finish_agent() {
 	log "$1"
 	notify "$1"
+	# no later run will judge them
+	stop_leftovers
 	[ "${2:-}" = quiet ] || slack_post "🤖 *$NAME* stopped: $1" || true
 	release_lock
 	trap - EXIT
@@ -442,6 +625,9 @@ cmd_start() {
 	[ -n "$name" ] || name="$(slugify "$goal")"
 	[[ "$name" =~ ^[a-z0-9][a-z0-9-]*$ ]] || die "bad --name: $name (lowercase, digits, dashes)"
 
+	[ -n "$slack" ] && [ "$slack" = "$(board_channel)" ] &&
+		die "$slack is the shared agent board; use a separate private channel for steering (SLACK_CHANNEL in $ROOT/settings.env) or --no-slack"
+
 	NAME="$name"
 	DIR="$ROOT/$NAME"
 	[ -e "$DIR" ] && die "agent '$NAME' already exists; pick another --name"
@@ -474,9 +660,14 @@ cmd_start() {
 	write_plist || die "cannot write $PLIST"
 
 	if slack_enabled; then
+		local how="Reply here to steer. Reply \`stop\` to stop."
+		[ -n "$SLACK_USER" ] || {
+			how="Steering is off."
+			echo "warning: steering is off until SLACK_USER (your Slack user ID) is in $ROOT/settings.env"
+		}
 		slack_post "🤖 *$NAME* started · $(schedule_text) · budget \$$BUDGET
 Goal: $(printf '%s' "$goal" | cut -c1-300)
-Reply here to steer. Reply \`stop\` to stop." || echo "warning: Slack post failed; runs will retry"
+$how" || echo "warning: Slack post failed; runs will retry"
 	fi
 	if [ -n "$preflight" ] && ! (cd "$WT" && bash -c "$preflight") >/dev/null 2>&1; then
 		echo "warning: preflight fails now; runs will skip until it passes"
@@ -510,6 +701,16 @@ cmd_run() {
 	trap release_lock EXIT
 	trap 'exit 143' TERM INT
 
+	# the schedule keeps the PATH from start time; cover tools that moved since
+	PATH="$PATH:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin"
+	if [ ! -x "$CLAUDE_BIN" ]; then
+		CLAUDE_BIN="$(command -v claude)" || {
+			log "claude CLI not found; skipping"
+			notify_once "claude CLI not found; the next run resumes once it is installed"
+			exit 1
+		}
+	fi
+
 	local runs
 	runs="$(cat "$DIR/runs" 2>/dev/null || echo 0)"
 	[[ "$runs" =~ ^[0-9]+$ ]] || runs=0
@@ -531,7 +732,29 @@ cmd_run() {
 	# keep the previous summary for the pane while this run works
 	mv -f "$WT/.agent/summary.md" "$WT/.agent/last-summary.md" 2>/dev/null || true
 
-	local extra=() dirs=() d out rc board=0
+	# a claude left by a crashed runner must never share the workspace with this run
+	if [ -s "$DIR/claude.pid" ]; then
+		log "previous claude: $(procs kill claude.pid)"
+		rm -f "$DIR/claude.pid"
+	fi
+	local extra=() dirs=() d out rc board=0 prompt left allow="$ALLOW" since
+	since="$(date +%s)"
+	prompt="$(cat "$DIR/PROMPT.md")"
+	left="$(procs left "$NAME" "$WT" 0)"
+	if [ -n "$left" ]; then
+		allow="$allow,Bash(bash $ROOT/bin/agent.sh kill-leftover $NAME:*)"
+		prompt="$prompt
+
+# Still running from earlier runs
+
+These processes were started by earlier runs and are still alive (PID, start time, command):
+
+$left
+
+Before other work, decide for each whether it is still useful (a long job worth waiting for) or
+stuck, finished with, or in the way. Leave the useful ones and note them in AGENT_PROGRESS.md.
+Stop the others, one at a time, with: bash $ROOT/bin/agent.sh kill-leftover $NAME <pid>"
+	fi
 	IFS=',' read -ra dirs <<<"$ADD_DIRS"
 	for d in ${dirs[@]+"${dirs[@]}"}; do [ -n "$d" ] && extra+=(--add-dir "$d"); done
 	if [ "${AGENT_DRY_RUN:-0}" = 1 ]; then
@@ -542,10 +765,18 @@ cmd_run() {
 	else
 		# agent-board, if installed, reads these to let the agent post on the board
 		slack_enabled && board=1
-		out="$(cd "$WT" && AGENT_RUNNER_NAME="$NAME" AGENT_RUNNER_BOARD="$board" with_timeout "$TIMEOUT_S" "$CLAUDE_BIN" -p "$(cat "$DIR/PROMPT.md")" \
+		# a file, not a pipe: a process that outlives the run would hold a pipe open
+		(cd "$WT" && AGENT_RUNNER_NAME="$NAME" AGENT_RUNNER_BOARD="$board" procs run "$TIMEOUT_S" "$CLAUDE_BIN" -p "$prompt" \
 			--output-format json --max-turns "$MAX_TURNS" --permission-mode acceptEdits \
-			--allowedTools "$ALLOW" --disallowedTools "$DENY" ${extra[@]+"${extra[@]}"} 2>>"$DIR/err.log")"
+			--allowedTools "$allow" --disallowedTools "$DENY" ${extra[@]+"${extra[@]}"} >"$DIR/last.out" 2>>"$DIR/err.log" </dev/null)
 		rc=$?
+		out="$(cat "$DIR/last.out" 2>/dev/null)"
+		[ "$rc" -ne 124 ] || log "run timed out after ${TIMEOUT_S}s; claude was killed"
+		# helpers exit on their own once claude is gone
+		sleep 2
+		left="$(procs left "$NAME" "$WT" "$since")"
+		[ -z "$left" ] || log "still running after this run:
+$left"
 	fi
 	printf '%s\n' "$out" >"$DIR/last.json"
 
@@ -561,6 +792,7 @@ cmd_run() {
 	log "run $runs end: exit $rc, cost \$$cost, total \$$(get_spend)"
 	[ "$rc" -eq 0 ] || notify_once "run failed (exit $rc); see $DIR/err.log"
 
+	[ "$rc" -eq 0 ] && trim_steer
 	commit_run "$runs"
 
 	local status word summary note=""
@@ -600,6 +832,12 @@ cmd_stop() {
 	load_cfg "${1:-}"
 	rm -f "$PLIST"
 	unload_job
+	if [ -s "$DIR/claude.pid" ]; then
+		log "claude: $(procs kill claude.pid)"
+		rm -f "$DIR/claude.pid"
+		procs left "$NAME" "$WT" 1 >/dev/null
+	fi
+	stop_leftovers
 	slack_post "🤖 *$NAME* stopped by you." || true
 	echo "stopped '$NAME' (state, workspace $WT and history kept); resume with: resume $NAME"
 }
@@ -696,6 +934,11 @@ stop)
 resume)
 	shift
 	cmd_resume "$@"
+	;;
+gate) cmd_gate ;;
+kill-leftover)
+	shift
+	cmd_kill_leftover "$@"
 	;;
 *) die "usage: agent.sh start|run|run-now|status|stop|resume ..." ;;
 esac

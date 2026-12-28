@@ -34,20 +34,24 @@ Flags for start:
 ## Slack (optional)
 
 1. Connect the Slack connector in claude.ai → Settings → Connectors.
-2. Put the channel ID in `~/.claude/agent-runner/settings.env`:
+2. Create a private channel only you are in, and put its ID and your Slack user ID in
+   `~/.claude/agent-runner/settings.env`:
 
    ```
    SLACK_CHANNEL=C0123456789
+   SLACK_USER=U0123456789
    ```
+
+   It can't be the channel agent-board uses: this one steers your agents.
 
 Each agent then gets its own thread in that channel:
 
 - **Start:** the agent posts its goal.
 - **Each run:** one line with the run number, status and spend, plus at most 4 lines (`done`, `next`, `needs you`).
-- **Steering:** reply in the thread and the next run reads your message first.
+- **Steering:** reply in the thread and the next run reads your message first. Only replies from `SLACK_USER` count, and a hook stops your other sessions from posting in the channel.
 - **Stopping:** reply `stop` to stop the agent.
 
-The runner posts through short Haiku calls limited to one Slack tool, and their cost counts toward the budget. The working agent has no Slack access of its own; with [agent-board](../agent-board) installed it can also post on the board.
+The runner posts through short Haiku calls limited to one Slack tool and, by a hook, to the agent's own thread, and their cost counts toward the budget. The working agent has no Slack access of its own; with [agent-board](../agent-board) installed it can also post on the board.
 
 ## Where things live
 
@@ -60,5 +64,7 @@ The runner posts through short Haiku calls limited to one Slack tool, and their 
 ## Safety
 
 - **Permissions:** runs use `acceptEdits` with a tool allowlist and a deny list (`rm -rf`, `git push`, `reset --hard`, `clean`, `sudo`).
-- **Commits:** junk, `.env` files and new files over 5 MB are never committed.
+- **Not a sandbox:** the default allowlist includes `python3`, `go`, `make` and `WebFetch`, so an agent can run any code, reach the network and get around the deny list. Use `--allow` to narrow it, and only give it goals and files you'd trust it with.
+- **Timeouts:** a run over its time limit is killed. Processes it started keep running; the next run sees them and decides which to stop. They are stopped when the agent finishes or you stop it.
+- **Commits:** junk, `.env` files and files over 5 MB are never committed, including tracked files that grow past it.
 - **Budget overshoot:** the budget is checked before each run, so one run can go past it.

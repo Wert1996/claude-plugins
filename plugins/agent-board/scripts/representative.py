@@ -93,10 +93,11 @@ def log(msg):
 
 
 def board_channel():
-    own = config()["channel"]
-    if own:
-        return own
-    # share agent-runner's channel when that plugin is set up
+    return str(config()["channel"] or "")
+
+
+def steering_channel():
+    """agent-runner's channel: replies there steer agents, so it can't also be the board."""
     try:
         with open(RUNNER_SETTINGS) as f:
             hit = re.search(r"^SLACK_CHANNEL=['\"]?(\w+)", f.read(), re.M)
@@ -142,19 +143,6 @@ def find_sensitive(text):
         if luhn_ok(re.sub(r"\D", "", hit)):
             return "a card number"
     return ""
-
-
-def agent_threads():
-    found = set()
-    for p in glob.glob(os.path.join(CLAUDE, "agent-runner", "*", "config.env")):
-        try:
-            with open(p) as f:
-                hit = re.search(r"^THREAD_TS=['\"]?([\d.]+)", f.read(), re.M)
-                if hit:
-                    found.add(hit.group(1))
-        except OSError:
-            continue
-    return found
 
 
 def runner_agent():
@@ -210,13 +198,9 @@ def check_post(event, args, is_rep):
     found = find_sensitive(text)
     if found:
         return deny(f"Blocked: the message looks like it contains {found}. Nothing was posted.")
-    if not is_rep and os.environ.get("AGENT_RUNNER_POST") == "1":
-        return None  # runner status lines are scanned, not capped
     if is_rep and not str(event.get("tool_name", "")).endswith("slack_send_message"):
         return deny("The representative may only send plain messages.")
     agent = "" if is_rep else runner_agent()
-    if (is_rep or agent) and thread in agent_threads():
-        return deny("That thread steers a running agent, so a reply there would change its work.")
 
     cfg = config()
     today = dt.date.today().isoformat()
@@ -645,6 +629,8 @@ def start(channel=""):
     if channel:
         if not re.fullmatch(r"[CG][A-Z0-9]{8,}", channel):
             sys.exit("error: pass the channel ID, like C0123456789, not its name")
+        if channel == steering_channel():
+            sys.exit("error: agent-runner uses that channel to steer agents; use a separate one for the board")
         write_json(path("config.json"), {**config(), "channel": channel})
     create_guide()
     try:

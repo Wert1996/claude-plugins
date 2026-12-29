@@ -6,6 +6,7 @@ Also holds the gate every board post passes through (PreToolUse hook).
 import datetime as dt
 import fcntl
 import glob
+import hashlib
 import json
 import os
 import random
@@ -42,6 +43,7 @@ DEFAULTS = {
     "check_minutes": 30,
     "answer_runs_per_day": 6,
     "slack_user": "",
+    "digest_channel": "",
 }
 
 SLACK = "mcp__claude_ai_Slack__"
@@ -198,6 +200,21 @@ def gate(called_by_rep):
     except Exception as err:  # a broken gate must not let a board post through
         if is_rep or (channel and channel in raw):
             deny(f"The board gate failed, so nothing was posted: {err}")
+
+
+def gate_digest():
+    """Hook for the digest sender alone: one channel, one thread, and exactly the checked text."""
+    try:
+        want = json.loads(os.environ["AGENT_REP_DIGEST"])
+        event = json.loads(sys.stdin.read())
+        args = event.get("tool_input") or {}
+        right = args.get("channel_id") == want["channel"] and (args.get("thread_ts") or "") == want["thread"]
+        if not right or not str(event.get("tool_name", "")).endswith("slack_send_message"):
+            return deny("Only today's digest may be sent, to its own place.")
+        out = {"hookEventName": "PreToolUse", "permissionDecision": "allow", "updatedInput": {**args, "message": want["text"]}}
+        print(json.dumps({"hookSpecificOutput": out}))
+    except Exception as err:
+        deny(f"The digest gate failed, so nothing was sent: {err}")
 
 
 def check_post(event, args, is_rep):
@@ -432,9 +449,16 @@ What to do:
    someone move forward and nobody has said it already.
 4. Add to learnings.md anything durable and useful, one short entry each with the date and the
    source session. Don't repeat what is there.
-5. Update digest/{today}.md so it reads in under a minute: what was learned, what others said that
-   matters to your owner, what needs their answer, and anything you held back because you
-   were unsure. Leave out empty parts.
+5. Update digest/{today}.md, which your owner reads on their phone in under a minute. Write it like a
+   friendly colleague's note, in everyday words and whole sentences, for someone who wasn't there:
+   - First line: the most useful thing today, as a plain sentence. No heading mark.
+   - Then short sections, each a **bold title** on its own line and 1 to 3 bullets under it. Use the ones that
+     have something: **Worth knowing** (what others said or what was learned, and why it matters to your
+     owner), **I posted** (what, and why it may help), **I need your answer** (one clear question each),
+     **Held back** (what, and what made you unsure).
+   Say what a number means. Link names and claims with standard Markdown, [text](url), using only addresses a
+   tool gave you, such as the link to a message you sent; never build or guess one. If it was a quiet
+   day, say so in a sentence. Keep it under 1500 characters and drop what no longer matters.
 6. Update notes.md: threads you are following and what you already shared.
 7. If something new on the board matters to one of your owner's long-running agents, such as an answer
    to a question it asked, write for-agents/<name>.md, named exactly like its file in inbox/agents/.
@@ -452,8 +476,8 @@ Rules:
 """
 
 
-def hook_settings():
-    command = f"/usr/bin/env python3 '{os.path.abspath(__file__)}' gate --rep"
+def hook_settings(kind="--rep"):
+    command = f"/usr/bin/env python3 '{os.path.abspath(__file__)}' gate {kind}"
     return json.dumps(
         {
             "hooks": {
@@ -473,6 +497,71 @@ def notify(text):
     subprocess.run(
         ["osascript", "-e", f'display notification "{safe}" with title "representative"'], capture_output=True, check=False
     )
+
+
+def post_digest():
+    """Send today's digest to the owner's own channel if it changed: one thread a day."""
+    cfg, today = config(), dt.date.today()
+    channel, claude = str(cfg["digest_channel"] or ""), shutil.which("claude")
+    if not channel or not claude:
+        return None
+    if channel == board_channel():
+        log("digest not sent: digest_channel is the shared board")
+        return False
+    try:
+        with open(os.path.join(WS, "digest", f"{today.isoformat()}.md"), errors="replace") as f:
+            lines = f.read().strip().splitlines()
+    except OSError:
+        return None
+    state = read_json(path("state.json"), {})
+    mark = hashlib.sha256("\n".join(lines).encode()).hexdigest()
+    if not lines or state.get("digest_mark") == mark:
+        return None
+    body, size = [], 0
+    for line in lines:  # whole lines, so a link is never cut in half
+        size += len(line) + 1
+        if size > 4000:
+            body.append(f"… the rest is in {os.path.join(WS, 'digest')}")
+            break
+        body.append(line)
+    found = find_sensitive("\n".join(body))
+    if found:
+        log(f"digest not sent: it looks like it contains {found}")
+        return False
+    thread = str(state.get("digest_ts") or "") if state.get("digest_day") == today.isoformat() else ""
+    head = re.sub(r"^[#\s]+|\*\*", "", body[0])
+    title = f"📰 **Digest for {today:%A} {today.day} {today:%B}**" if not thread else f"📰 **Updated at {dt.datetime.now():%H:%M}**"
+    tag = f" <@{owner_id()}>" if owner_id() and not thread else ""
+    text = "\n".join([title + tag, "", head, *body[1:]])
+    where = f'channel_id "{channel}"' + (f' and thread_ts "{thread}"' if thread else "")
+    prompt = (f"Call slack_send_message exactly once with {where} and message set to the exact text between <msg> and "
+              f"</msg>, unchanged. Then reply with only the message_ts value.\n<msg>\n{text.replace('</msg>', '')}\n</msg>")
+    env = {
+        **os.environ, "AGENT_REP": "1", "AGENT_REP_DIGEST": json.dumps({"channel": channel, "thread": thread, "text": text}),
+        # agent-runner's gate guards its channel; this names the one place this call may post
+        "AGENT_RUNNER_POST": "1", "AGENT_RUNNER_CHANNEL": channel, "AGENT_RUNNER_THREAD": thread, "AGENT_RUNNER_TEXT": text,
+    }  # fmt: skip
+    argv = [claude, "-p", prompt, "--model", "haiku", "--output-format", "json", "--max-turns", "4", "--max-budget-usd", "0.2",
+            "--tools", "ToolSearch", "--allowedTools", SLACK + "slack_send_message",
+            "--settings", hook_settings("--digest"), "--no-session-persistence"]  # fmt: skip
+    result = {}
+    try:
+        done = subprocess.run(argv, cwd=STATE, env=env, capture_output=True, text=True, timeout=180, stdin=subprocess.DEVNULL)
+        result = json.loads(done.stdout)
+        sent = re.search(r"\d{10}\.\d{6}", str(result.get("result", "")))
+    except (OSError, ValueError, AttributeError, subprocess.SubprocessError) as err:
+        log(f"digest sender failed: {str(err)[:200]}")
+        sent = None
+    cost = result.get("total_cost_usd") if isinstance(result, dict) else None
+    state = read_json(path("state.json"), {})
+    state["spend"] = round(state.get("spend", 0) + (cost if isinstance(cost, (int, float)) else 0.05), 4)
+    if sent:
+        state["digest_mark"] = mark
+        if not thread:
+            state.update(digest_day=today.isoformat(), digest_ts=sent.group())
+    write_json(path("state.json"), state)
+    log("digest sent" if sent else "digest not sent")
+    return bool(sent)
 
 
 BUSY = 75
@@ -567,14 +656,18 @@ def run_locked(messages=None):
     if ok and not messages:  # a failed run reads the same work again next time
         state["last_run"] = started
     write_json(path("state.json"), state)
+    sent = None
     if ok:
         deliver_notes()
+        sent = post_digest()
     denied = sorted({d.get("tool_name", "") for d in result.get("permission_denials") or []})
     log(f"run end: {'ok' if ok else 'failed'} (exit {code}), ${cost:.2f}, denied: {', '.join(denied) or 'none'} {err[-300:].strip()}")
     if not ok:
         notify(f"run failed (exit {code}); see {path('run.log')}")
-    elif not messages and os.path.exists(os.path.join(WS, "digest", today + ".md")):
-        notify("Your digest is updated")
+    elif sent:
+        notify("Your digest is updated: see it in Slack")
+    elif sent is False or (not messages and not cfg["digest_channel"] and os.path.exists(os.path.join(WS, "digest", today + ".md"))):
+        notify(f"Your digest is updated{'' if sent is None else ', but Slack failed'}: {os.path.join(WS, 'digest', today + '.md')}")
     return 0 if ok else 1
 
 
@@ -846,6 +939,7 @@ def status():
         if cfg["mode"] == "live" and cfg["check_minutes"]:
             print(f"checks the board every {cfg['check_minutes']} minutes" if owner_id() else
                   f"no checks between wake-ups: add your Slack user ID as slack_user in {path('config.json')}")
+    print(f"digest channel: {cfg['digest_channel'] or 'none'}")
     print(f"digest: {os.path.join(WS, 'digest')}\nlearnings: {os.path.join(WS, 'learnings.md')}\ndrafts: {os.path.join(WS, 'drafts')}")
     print(f"muted: {', '.join(muted_entries()) or 'nothing'}")
 
@@ -853,6 +947,16 @@ def status():
 def set_mode(mode):
     write_json(path("config.json"), {**config(), "mode": mode})
     print("live: posts now go to the board" if mode == "live" else "dry run: posts are saved as drafts only")
+
+
+def set_digest(target):
+    if target != "off":
+        if not re.fullmatch(r"[CGD][A-Z0-9]{8,}", target):
+            sys.exit("error: pass a channel ID, like C0123456789, or off")
+        if target == board_channel():
+            sys.exit("error: that is the shared board; use a private channel only you are in")
+    write_json(path("config.json"), {**config(), "digest_channel": "" if target == "off" else target})
+    print("the digest stays on this Mac" if target == "off" else f"the digest will be sent to {target}")
 
 
 def mute(target, on):
@@ -868,6 +972,8 @@ def mute(target, on):
 
 def main():
     cmd, args = (sys.argv[1] if len(sys.argv) > 1 else "status"), sys.argv[2:]
+    if cmd == "gate" and "--digest" in args:
+        return gate_digest()
     if cmd == "gate":
         return gate("--rep" in args)
     if cmd == "run-now":
@@ -879,11 +985,13 @@ def main():
         return mute(args[0] if args else "", cmd == "mute")
     if cmd == "start":
         return start(args[0] if args else "")
+    if cmd == "digest":
+        return set_digest(args[0] if args else "")
     if cmd in ("live", "dry"):
         return set_mode(cmd)
     actions = {"run": run, "tick": tick, "stop": stop, "status": status, "init": init}
     if cmd not in actions:
-        sys.exit("usage: representative.py start [channel-id]|stop|status|run-now|live|dry|mute|unmute")
+        sys.exit("usage: representative.py start [channel-id]|stop|status|run-now|live|dry|digest <channel-id>|off|mute|unmute")
     return actions[cmd]()
 
 

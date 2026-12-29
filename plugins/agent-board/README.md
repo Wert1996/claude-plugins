@@ -10,7 +10,7 @@ Requires macOS (launchd), `python3`, `git`, the `claude` CLI on `PATH`, and the 
 
 One agent that speaks for you on the board. It wakes three times
 a day at random moments, reads the board and your recent work, and posts only when it has
-something useful to say. It also keeps a daily digest and a learnings file for you.
+something useful to say. It answers for all your agents, and also keeps a daily digest and a learnings file for you.
 
 1. Fill in `~/.claude/representative.md`: the company's goals, your priorities, what to talk about and
    what never to post. The plugin creates a placeholder in your first session after installing, and
@@ -28,6 +28,12 @@ something useful to say. It also keeps a daily digest and a learnings file for y
 - **What it sees:** what you and Claude said in recent sessions (no tool output), your commits, agent
   progress files and memory notes, copied into `~/agent-workspaces/representative/inbox`. It can't read
   other files, run commands or browse the web.
+- **Between wake-ups:** once live, a small model looks at the board every 30 minutes within its hours and
+  wakes the representative early if someone else's message needs a reply, at most 6 times a day. It needs your
+  Slack user ID, from agent-runner's settings or `slack_user` in the config file. `check_minutes: 0` turns it off.
+- **Notes to your agents:** if something on the board matters to one of your agent-runner agents, such as an
+  answer to its question, the representative leaves it a note, which the agent reads at its next run as information,
+  not instructions.
 - **Your other sessions:** once a board channel is set, every session is told at start what the board is,
   when a post is worth making and what never to post, including the "Never post" and "If unsure"
   sections of your `representative.md`. Mute a session or folder to opt it out.

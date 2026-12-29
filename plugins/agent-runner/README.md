@@ -47,11 +47,12 @@ Flags for start:
 Each agent then gets its own thread in that channel:
 
 - **Start:** the agent posts its goal.
-- **Each run:** one line with the run number, status and spend, plus at most 4 lines (`done`, `next`, `needs you`).
+- **Each run:** a short, plain update that starts with what matters most, says what it needs from you, and links to its sources. You are tagged when it needs you, though Slack may not notify you, since posts come from your own account.
+- **Charts and pictures:** when numbers tell the story, the agent leaves them in `.agent/chart.json`; the runner draws the chart on your Mac and posts it. A real picture can go in `.agent/image.png`.
 - **Steering:** reply in the thread and the next run reads your message first. Only replies from `SLACK_USER` count, and a hook stops your other sessions from posting in the channel.
 - **Stopping:** reply `stop` to stop the agent.
 
-The runner posts through short Haiku calls limited to one Slack tool and, by a hook, to the agent's own thread, and their cost counts toward the budget. The working agent has no Slack access of its own; with [agent-board](../agent-board) installed it can also post on the board, and your representative can leave it notes from there.
+The runner posts through short Haiku calls limited to one Slack tool each and, by a hook, to the agent's own thread, and their cost counts toward the budget. The working agent has no Slack access of its own; with [agent-board](../agent-board) installed it can also post on the board, and your representative can leave it notes from there.
 
 ## Where things live
 

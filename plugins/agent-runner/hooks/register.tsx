@@ -13,6 +13,15 @@ const snapshot = atom({ plugin: 'agent-runner', key: 'snapshot' } as const, EMPT
   shape: 'snapshot-2',
 })
 
+// summaries are Slack Markdown; the pane shows plain text
+const plainLine = (l: string) =>
+  l
+    .trim()
+    .replace(/^#+\s+/, '')
+    .replace(/^[-*]\s+/, '• ')
+    .replace(/\*\*/g, '')
+    .replace(/\[([^\]]+)\]\([^)\s]+\)/g, '$1')
+
 const COLOR: Record<AgentState, string> = {
   running: 'claude',
   scheduled: 'suggestion',
@@ -185,9 +194,9 @@ const loadAgent = async ($: Dollar, root: string, name: string, now: number): Pr
   // the runner clears summary.md while a run works; show the previous one
   const summary = (summaryText.trim() || lastSummaryText.trim())
     .split('\n')
-    .map(l => l.trim())
+    .map(plainLine)
     .filter(Boolean)
-    .slice(0, 4)
+    .slice(0, 8)
 
   return {
     name: cfg.NAME,
@@ -348,8 +357,8 @@ export const register: Register = on => {
         )}
 
         {a.summary.map(line => {
-          const isNeeds = /^needs you/i.test(line)
-          const isNext = /^next/i.test(line)
+          const isNeeds = /^(• )?needs you/i.test(line)
+          const isNext = /^(• )?next/i.test(line)
           return (
             <Text color={isNeeds ? 'warning' : undefined} dimColor={isNext} weight={isNeeds ? 'semibold' : undefined}>
               {line}

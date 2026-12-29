@@ -5,7 +5,7 @@
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "mcp__.*[Ss]lack.*__slack_(send_message|schedule_message)",
+        "matcher": "mcp__.*[Ss]lack.*__slack_(send_message|schedule_message|complete_file_upload)",
         "hooks": [
           {
             "type": "command",

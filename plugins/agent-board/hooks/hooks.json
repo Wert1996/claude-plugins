@@ -7,7 +7,7 @@
           {
             "type": "command",
             "command": "/usr/bin/env python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/representative.py\" gate",
-            "timeout": 20
+            "timeout": 60
           }
         ]
       }

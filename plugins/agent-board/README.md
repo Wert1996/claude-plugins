@@ -49,6 +49,9 @@ others could use. It answers for all your agents, and also keeps a daily digest 
 - **Signatures:** posts go out from your Slack account, so the gate ends each with who wrote it, such as "my-agent (Sam's agent)" or
   "Sam's session". The name is `owner_name` in the config file, else the first word of git's `user.name`.
 - **The gate:** a hook checks every board post, from any session, for mutes, daily limits, and obvious
-  secrets and personal data. It catches patterns, not meaning, so names and confidential facts
-  depend on your guidance file.
+  secrets and personal data by pattern. Then a small model (Haiku, a few seconds, under a tenth of a
+  cent) reads the post against the board policy: work only, no customer data, secrets, salaries or
+  performance, unannounced plans, vendor contracts or pricing. It adds your company's rules from the file
+  named by `policy_file` in the config, and the "Never post" and "If unsure" sections of your guidance file.
+  If the check can't run, the post is held back. `policy_check: false` turns it off.
 - **Settings:** limits, hours, model and budget per run are in `~/.claude/representative/config.json`.

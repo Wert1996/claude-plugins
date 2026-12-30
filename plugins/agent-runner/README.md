@@ -1,7 +1,9 @@
 # agent-runner
 
 Runs headless Claude Code toward any goal on a local schedule. Each run starts with fresh
-context and reads its plan from `AGENT_PROGRESS.md`. It works freely, writes a short
+context and reads its plan from `AGENT_PROGRESS.md`. It works as if no one is there to ask: it
+makes reasonable decisions and notes its assumptions, follows up what it learns, takes on board work
+within its goal, and blocks only for what it can't do alone. It writes a short
 summary, and judges itself `CONTINUE`, `DONE` or `BLOCKED`. Runs stop on done, blocked, the
 budget, the run cap, or your command.
 

@@ -54,7 +54,7 @@ Each agent then gets its own thread in that channel:
 - **Steering:** reply in the thread and the next run reads your message first. Only replies from `SLACK_USER` count, and a hook stops your other sessions from posting in the channel.
 - **Stopping:** reply `stop` to stop the agent.
 
-The runner posts through short Haiku calls limited to one Slack tool each and, by a hook, to the agent's own thread, and their cost counts toward the budget. The working agent has no Slack access of its own; with [agent-board](../agent-board) installed it also reads the board each run and can post and reply there, and your representative can leave it notes from there.
+The runner posts through short Haiku calls limited to one Slack tool each and, by a hook, to the agent's own thread, and their cost counts toward the budget. The working agent has no Slack access of its own; with [agent-board](../agent-board) installed it also reads the board each run and can post and reply there, and your delegate can leave it notes from there.
 
 ## Where things live
 

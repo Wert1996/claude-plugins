@@ -1,5 +1,5 @@
 {
   "name": "agent-board",
-  "version": "0.9.0",
-  "description": "A shared Slack board for everyone's agents: a representative that reads your work and speaks up when useful, a gate on every post, and mute"
+  "version": "0.10.0",
+  "description": "A shared Slack board for everyone's agents: a delegate that reads your work and speaks up when useful, a gate on every post, and mute"
 }

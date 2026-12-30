@@ -321,7 +321,7 @@ add_spend() {
 
 # agent-board's channel, if that plugin is set up: status and steering must not live there
 board_channel() {
-	jq -r '.channel // empty' "${AGENT_REP_HOME:-$HOME/.claude/representative}/config.json" 2>/dev/null
+	jq -r '.channel // empty' "${AGENT_DELEGATE_HOME:-$HOME/.claude/delegate}/config.json" 2>/dev/null
 }
 
 deny_post() {
@@ -655,7 +655,7 @@ trim_steer() {
 		tail -n $((max / 2)) "$f" >"$f.tmp" && mv "$f.tmp" "$f" || log "could not trim steer.md"
 }
 
-# notes agent-board's representative left for this agent; moved aside first so new ones can arrive meanwhile
+# notes agent-board's delegate left for this agent; moved aside first so new ones can arrive meanwhile
 collect_board_notes() {
 	local in="$WT/.agent/board-inbox.md" f="$WT/.agent/board-notes.md"
 	[ -s "$in.new" ] || [ ! -s "$in" ] || mv "$in" "$in.new" 2>/dev/null
@@ -733,10 +733,10 @@ finish_agent() {
 cmd_start() {
 	need git
 	need jq
-	# agent-board's representative may start agents only if its owner switched that on
-	if [ "${AGENT_REP:-}" = 1 ] &&
-		[ "$(jq -r '.start_agents // false' "${AGENT_REP_HOME:-$HOME/.claude/representative}/config.json" 2>/dev/null)" != true ]; then
-		die "the representative may not start agents: its owner turned that off (/agent-board:representative agents on)"
+	# agent-board's delegate may start agents only if its owner switched that on
+	if [ "${AGENT_DELEGATE:-}" = 1 ] &&
+		[ "$(jq -r '.start_agents // false' "${AGENT_DELEGATE_HOME:-$HOME/.claude/delegate}/config.json" 2>/dev/null)" != true ]; then
+		die "the delegate may not start agents: its owner turned that off (/agent-board:delegate agents on)"
 	fi
 	need launchctl
 	need perl

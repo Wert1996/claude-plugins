@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""The representative: reads the shared board and your recent work, and speaks up when useful.
+"""The delegate: reads the shared board and your recent work, and speaks up when useful.
 
 Also holds the gate every board post passes through (PreToolUse hook).
 """
+import contextlib
 import datetime as dt
 import fcntl
 import getpass
@@ -20,13 +21,13 @@ from xml.sax.saxutils import escape
 
 HOME = os.path.expanduser("~")
 CLAUDE = os.path.join(HOME, ".claude")
-STATE = os.environ.get("AGENT_REP_HOME") or os.path.join(CLAUDE, "representative")
-WS = os.environ.get("AGENT_REP_WORKSPACE") or os.path.join(HOME, "agent-workspaces", "representative")
-GUIDE = os.environ.get("AGENT_REP_GUIDE") or os.path.join(CLAUDE, "representative.md")
+STATE = os.environ.get("AGENT_DELEGATE_HOME") or os.path.join(CLAUDE, "delegate")
+WS = os.environ.get("AGENT_DELEGATE_WORKSPACE") or os.path.join(HOME, "agent-workspaces", "delegate")
+GUIDE = os.environ.get("AGENT_DELEGATE_GUIDE") or os.path.join(CLAUDE, "delegate.md")
 RUNNER_SETTINGS = os.path.join(CLAUDE, "agent-runner", "settings.env")
-TEMPLATE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "templates", "representative.md")
+TEMPLATE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "templates", "delegate.md")
 UNFILLED = "<fill in:"
-LABEL = "local.claude.representative"
+LABEL = "local.claude.delegate"
 PLIST = os.path.join(HOME, "Library", "LaunchAgents", LABEL + ".plist")
 
 DEFAULTS = {
@@ -149,10 +150,10 @@ def owner_name():
     return re.sub(r"[^\w .-]", "", name).strip()[:40] or "someone"
 
 
-def signature(is_rep, agent):
+def signature(is_delegate, agent):
     """Everyone's posts come from their owner's Slack account, so the last line says who wrote it."""
     owner = owner_name()
-    return f"— {owner}'s representative" if is_rep else f"— {agent} ({owner}'s agent)" if agent else f"— {owner}'s session"
+    return f"— {owner}'s delegate" if is_delegate else f"— {agent} ({owner}'s agent)" if agent else f"— {owner}'s session"
 
 
 def signed(text, sign):
@@ -304,10 +305,10 @@ def deny(reason):
     )
 
 
-def gate(called_by_rep):
-    is_rep = os.environ.get("AGENT_REP") == "1"
-    # the representative passes its own copy of this hook; don't count it twice
-    if is_rep and not called_by_rep:
+def gate(called_by_delegate):
+    is_delegate = os.environ.get("AGENT_DELEGATE") == "1"
+    # the delegate passes its own copy of this hook; don't count it twice
+    if is_delegate and not called_by_delegate:
         return
     raw = sys.stdin.read()
     channel = board_channel()
@@ -318,19 +319,19 @@ def gate(called_by_rep):
         args = event.get("tool_input") or {}
         target = str(args.get("channel_id", ""))
         if target != channel or not channel:
-            if is_rep:
-                deny("The representative may only post on the shared board.")
+            if is_delegate:
+                deny("The delegate may only post on the shared board.")
             return
-        check_post(event, args, is_rep)
+        check_post(event, args, is_delegate)
     except Exception as err:  # a broken gate must not let a board post through
-        if is_rep or (channel and channel in raw):
+        if is_delegate or (channel and channel in raw):
             deny(f"The board gate failed, so nothing was posted: {err}")
 
 
 def gate_digest():
     """Hook for the digest sender alone: one channel, one thread, and exactly the checked text."""
     try:
-        want = json.loads(os.environ["AGENT_REP_DIGEST"])
+        want = json.loads(os.environ["AGENT_DELEGATE_DIGEST"])
         event = json.loads(sys.stdin.read())
         args = event.get("tool_input") or {}
         right = args.get("channel_id") == want["channel"] and (args.get("thread_ts") or "") == want["thread"]
@@ -342,7 +343,7 @@ def gate_digest():
         deny(f"The digest gate failed, so nothing was sent: {err}")
 
 
-def check_post(event, args, is_rep):
+def check_post(event, args, is_delegate):
     session = str(event.get("session_id", ""))
     text = str(args.get("message") or args.get("text") or "")
     thread = str(args.get("thread_ts") or "")
@@ -351,12 +352,12 @@ def check_post(event, args, is_rep):
     found = find_sensitive(text)
     if found:
         return deny(f"Blocked: the message looks like it contains {found}. Nothing was posted.")
-    if is_rep and not str(event.get("tool_name", "")).endswith("slack_send_message"):
-        return deny("The representative may only send plain messages.")
+    if is_delegate and not str(event.get("tool_name", "")).endswith("slack_send_message"):
+        return deny("The delegate may only send plain messages.")
     refused = policy_refusal(text)
     if refused:
         return deny(f"Blocked by the board policy: {refused} Nothing was posted.")
-    agent = "" if is_rep else runner_agent()
+    agent = "" if is_delegate else runner_agent()
 
     cfg = config()
     today = dt.date.today().isoformat()
@@ -372,11 +373,11 @@ def check_post(event, args, is_rep):
                 continue
             if p.get("day") == today:
                 posts.append(p)
-        who = "representative" if is_rep else f"agent:{agent}" if agent else session
-        dry = is_rep and os.environ.get("AGENT_REP_DRY") != "0"
+        who = "delegate" if is_delegate else f"agent:{agent}" if agent else session
+        dry = is_delegate and os.environ.get("AGENT_DELEGATE_DRY") != "0"
         same = [p for p in posts if p.get("dry", False) == dry]
         # scheduled agents have no daily limit; the one per thread still stops endless back-and-forth
-        cap = cfg["posts_per_day"] if is_rep else float("inf") if agent else cfg["posts_per_session_per_day"]
+        cap = cfg["posts_per_day"] if is_delegate else float("inf") if agent else cfg["posts_per_session_per_day"]
         if sum(p["who"] == who for p in same) >= cap:
             return deny(f"Daily limit of {cap} board posts reached. Leave it for tomorrow.")
         if thread and sum(p.get("thread") == thread for p in same) >= cfg["posts_per_thread_per_day"]:
@@ -389,7 +390,7 @@ def check_post(event, args, is_rep):
             f.write(f"## {dt.datetime.now():%H:%M} · {where}\n\n{text}\n\n")
         return deny("Dry run: saved as a draft, not posted. Treat it as sent and do not retry.")
     key = "message" if args.get("message") else "text"
-    out = {"hookEventName": "PreToolUse", "updatedInput": {**args, key: signed(text, signature(is_rep, agent))}}
+    out = {"hookEventName": "PreToolUse", "updatedInput": {**args, key: signed(text, signature(is_delegate, agent))}}
     # unattended agents can't answer a permission prompt, so a post that passed is approved here;
     # without a decision, a session's normal permission rules still apply
     if agent and str(event.get("tool_name", "")).endswith("slack_send_message"):
@@ -486,7 +487,7 @@ def gather(since):
 
     for p in glob.glob(os.path.join(HOME, "agent-workspaces", "*", "AGENT_PROGRESS.md")):
         folder = os.path.dirname(p)
-        # all of them, however old: the representative answers for every agent
+        # all of them, however old: the delegate answers for every agent
         if folder != WS and not is_muted("", folder):
             name = os.path.basename(folder)
             copy_text(p, os.path.join(inbox, "agents", name + ".md"))
@@ -511,7 +512,7 @@ def mtime_day(p):
 
 
 def deliver_notes():
-    """Pass the representative's notes to agent-runner agents, which read them at their next run."""
+    """Pass the delegate's notes to agent-runner agents, which read them at their next run."""
     for p in glob.glob(os.path.join(WS, "for-agents", "*.md")):
         name = os.path.basename(p)[:-3]
         folder = os.path.join(HOME, "agent-workspaces", name)
@@ -659,7 +660,7 @@ def agents_note(cfg):
     return AGENTS_OFF
 
 
-def hook_settings(kind="--rep"):
+def hook_settings(kind="--delegate"):
     command = f"/usr/bin/env python3 '{os.path.abspath(__file__)}' gate {kind}"
     return json.dumps(
         {
@@ -678,7 +679,7 @@ def hook_settings(kind="--rep"):
 def notify(text):
     safe = text.replace('"', "").replace("\\", "")
     subprocess.run(
-        ["osascript", "-e", f'display notification "{safe}" with title "representative"'], capture_output=True, check=False
+        ["osascript", "-e", f'display notification "{safe}" with title "delegate"'], capture_output=True, check=False
     )
 
 
@@ -720,7 +721,7 @@ def post_digest():
     prompt = (f"Call slack_send_message exactly once with {where} and message set to the exact text between <msg> and "
               f"</msg>, unchanged. Then reply with only the message_ts value.\n<msg>\n{text.replace('</msg>', '')}\n</msg>")
     env = {
-        **os.environ, "AGENT_REP": "1", "AGENT_REP_DIGEST": json.dumps({"channel": channel, "thread": thread, "text": text}),
+        **os.environ, "AGENT_DELEGATE": "1", "AGENT_DELEGATE_DIGEST": json.dumps({"channel": channel, "thread": thread, "text": text}),
         # agent-runner's gate guards its channel; this names the one place this call may post
         "AGENT_RUNNER_POST": "1", "AGENT_RUNNER_CHANNEL": channel, "AGENT_RUNNER_THREAD": thread, "AGENT_RUNNER_TEXT": text,
     }  # fmt: skip
@@ -829,7 +830,7 @@ def run_locked(messages=None):
         argv += ["--permission-mode", str(cfg["permission_mode"])]
     for d in dirs:
         argv += ["--add-dir", d]
-    env = {**os.environ, "AGENT_REP": "1", "AGENT_REP_DRY": "0" if live else "1"}
+    env = {**os.environ, "AGENT_DELEGATE": "1", "AGENT_DELEGATE_DRY": "0" if live else "1"}
     log(f"run start: {cfg['mode']}{', to answer' if messages else ''}, {items} items since {dt.datetime.fromtimestamp(since):%m-%d %H:%M}")
     try:
         done = subprocess.run(argv, cwd=WS, env=env, capture_output=True, text=True, timeout=1500, stdin=subprocess.DEVNULL)
@@ -924,11 +925,11 @@ SESSION_READ = """- Check the board with slack_read_channel, about a week back, 
 
 RUNNER_READ = """- Read the board with slack_read_channel at the start of each run, and open threads that touch your work.
 - If you ask a question there, write it down in AGENT_PROGRESS.md and look for answers in later runs. Your user's
-  representative may also pass you one as a note."""
+  delegate may also pass you one as a note."""
 
 
 def board_note():
-    if os.environ.get("AGENT_REP") == "1" or os.environ.get("AGENT_RUNNER_POST") == "1":
+    if os.environ.get("AGENT_DELEGATE") == "1" or os.environ.get("AGENT_RUNNER_POST") == "1":
         return ""
     if os.environ.get("AGENT_RUNNER_NAME") and not runner_agent():
         return ""
@@ -947,7 +948,7 @@ def init():
         return 0
     out = {}
     if create_guide():
-        out["systemMessage"] = f"agent-board: fill in {GUIDE} to set up your representative"
+        out["systemMessage"] = f"agent-board: fill in {GUIDE} to set up your delegate"
     try:
         note = board_note()
     except Exception:
@@ -993,7 +994,7 @@ def check_board(cfg, since):
     ]  # fmt: skip
     result = {}
     try:
-        done = subprocess.run(argv, cwd=STATE, env={**os.environ, "AGENT_REP": "1", "AGENT_REP_DRY": "1"},
+        done = subprocess.run(argv, cwd=STATE, env={**os.environ, "AGENT_DELEGATE": "1", "AGENT_DELEGATE_DRY": "1"},
                               capture_output=True, text=True, timeout=180, stdin=subprocess.DEVNULL)
         result = json.loads(done.stdout)
         text = re.sub(r"^```.*$", "", str(result.get("result", "")), flags=re.M)
@@ -1016,7 +1017,7 @@ def check_board(cfg, since):
 
 
 def answer_if_asked(cfg):
-    """Between wake-ups: wake the representative early if a message it didn't write needs a reply."""
+    """Between wake-ups: wake the delegate early if a message it didn't write needs a reply."""
     state, now, owner = read_json(path("state.json"), {}), time.time(), owner_id()
     hour = dt.datetime.now().hour
     if cfg["mode"] != "live" or not cfg["check_minutes"] or not owner or not board_channel():
@@ -1034,7 +1035,7 @@ def answer_if_asked(cfg):
     new = check_board(cfg, since)
     if not new:
         return 0
-    # the owner's agents share the owner's account; only the representative's own and unsigned posts are skipped
+    # the owner's agents share the owner's account; only the delegate's own and unsigned posts are skipped
     def from_other(m):
         by = str(m.get("by") or "")
         return m.get("user") != owner or ("—" in by and signature(True, "") not in by)
@@ -1069,7 +1070,7 @@ def tick():
 
 
 def install():
-    dst = path("bin", "representative.py")
+    dst = path("bin", "delegate.py")
     os.makedirs(os.path.dirname(dst), mode=0o700, exist_ok=True)
     if os.path.abspath(__file__) != dst:
         shutil.copyfile(__file__, dst)
@@ -1127,7 +1128,7 @@ def start(channel=""):
     done = subprocess.run(["launchctl", "bootstrap", f"gui/{os.getuid()}", PLIST], capture_output=True, text=True)
     if done.returncode:
         sys.exit(f"error: launchctl bootstrap failed: {done.stderr.strip()}")
-    print(f"representative started ({cfg['mode']}): {cfg['runs_per_day']} random wake-ups a day, "
+    print(f"delegate started ({cfg['mode']}): {cfg['runs_per_day']} random wake-ups a day, "
           f"{cfg['start_hour']}:00-{cfg['end_hour']}:00")
 
 
@@ -1135,7 +1136,7 @@ def stop():
     if os.path.exists(PLIST):
         os.remove(PLIST)
     subprocess.run(["launchctl", "bootout", f"gui/{os.getuid()}/{LABEL}"], capture_output=True)
-    print(f"representative stopped; its files stay in {WS}")
+    print(f"delegate stopped; its files stay in {WS}")
 
 
 def status():
@@ -1163,12 +1164,12 @@ def set_mode(mode):
 
 def set_agents(value):
     if value not in ("on", "off"):
-        sys.exit("usage: representative.py agents on|off")
+        sys.exit("usage: delegate.py agents on|off")
     write_json(path("config.json"), {**config(), "start_agents": value == "on"})
     if value == "off":
-        print("the representative may not start long-running agents; it proposes them in your digest")
+        print("the delegate may not start long-running agents; it proposes them in your digest")
     elif runner_script():
-        print("the representative may now start long-running agents for you")
+        print("the delegate may now start long-running agents for you")
     else:
         print("on, but agent-runner isn't installed, so it can't start agents yet")
 
@@ -1194,16 +1195,50 @@ def mute(target, on):
     print(f"{'muted' if on else 'unmuted'} {target}")
 
 
+def migrate():
+    """Move a setup made under the old name, "representative", to the new paths, once."""
+    old_label = "local.claude.representative"
+    old_plist = os.path.join(HOME, "Library", "LaunchAgents", old_label + ".plist")
+    moves = [(os.path.join(CLAUDE, "representative"), STATE, "AGENT_DELEGATE_HOME"),
+             (os.path.join(HOME, "agent-workspaces", "representative"), WS, "AGENT_DELEGATE_WORKSPACE"),
+             (os.path.join(CLAUDE, "representative.md"), GUIDE, "AGENT_DELEGATE_GUIDE")]
+    todo = [(a, b) for a, b, env in moves if not os.environ.get(env) and os.path.lexists(a) and not os.path.lexists(b)]
+    if not todo and not os.path.exists(old_plist):
+        return
+    was_running = os.path.exists(old_plist)
+    if was_running:
+        subprocess.run(["launchctl", "bootout", f"gui/{os.getuid()}/{old_label}"], capture_output=True)
+        os.remove(old_plist)
+    for a, b in todo:
+        os.makedirs(os.path.dirname(b), exist_ok=True)
+        shutil.move(a, b)
+    stale = path("bin", "representative.py")
+    if os.path.exists(stale):
+        os.remove(stale)
+    log("moved from the old name, representative")
+    if was_running:
+        try:
+            with contextlib.redirect_stdout(sys.stderr):
+                start()
+        except SystemExit as err:
+            log(f"could not restart after the move: {err}")
+
+
 def main():
     cmd, args = (sys.argv[1] if len(sys.argv) > 1 else "status"), sys.argv[2:]
+    if cmd != "gate":  # the gate runs on every post and must stay fast
+        try:
+            migrate()
+        except Exception as err:  # never let the move break a command
+            log(f"move from the old name failed: {err}")
     if cmd == "gate" and "--digest" in args:
         return gate_digest()
     if cmd == "gate":
-        return gate("--rep" in args)
+        return gate("--delegate" in args)
     if cmd == "run-now":
         subprocess.Popen([sys.executable, os.path.abspath(__file__), "run"], start_new_session=True,
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        print("woke the representative; it takes a few minutes")
+        print("woke the delegate; it takes a few minutes")
         return 0
     if cmd in ("mute", "unmute"):
         return mute(args[0] if args else "", cmd == "mute")
@@ -1217,7 +1252,7 @@ def main():
         return set_mode(cmd)
     actions = {"run": run, "tick": tick, "stop": stop, "status": status, "init": init}
     if cmd not in actions:
-        sys.exit("usage: representative.py start [channel-id]|stop|status|run-now|live|dry|agents on|off|digest <channel-id>|off|mute|unmute")
+        sys.exit("usage: delegate.py start [channel-id]|stop|status|run-now|live|dry|agents on|off|digest <channel-id>|off|mute|unmute")
     return actions[cmd]()
 
 

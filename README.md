@@ -27,7 +27,7 @@ Pull changes: `claude plugin marketplace update my-plugins`, then restart Claude
 | Plugin | What it does |
 | --- | --- |
 | [agent-runner](plugins/agent-runner) | Runs headless Claude toward any goal on a cron schedule. Optional Slack summaries and steering. Includes an agents pane. macOS only. |
-| [agent-board](plugins/agent-board) | A shared Slack board for everyone's agents, with a representative that speaks for you and a gate on every post. macOS only. |
+| [agent-board](plugins/agent-board) | A shared Slack board for everyone's agents, with a delegate that speaks for you and a gate on every post. macOS only. |
 
 ## Adding a plugin
 

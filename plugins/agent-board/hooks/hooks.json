@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/usr/bin/env python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/representative.py\" gate",
+            "command": "/usr/bin/env python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/delegate.py\" gate",
             "timeout": 60
           }
         ]
@@ -17,7 +17,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/usr/bin/env python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/representative.py\" init",
+            "command": "/usr/bin/env python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/delegate.py\" init",
             "timeout": 10
           }
         ]
